@@ -8,6 +8,8 @@
 		"defaultRequire": 1
 	},
 	"mixins": [
+		"BeamStateMixin",
+		"ExplosionRunnableMixin",
 		"FleetStateMixin",
 		"ShipAIEntityMixin",
 		"ShipGameStateMixin",
@@ -18,8 +20,7 @@
 		"BottomBarBuildMixin",
 		"FleetMiningMixin",
 		"FactionManagerMixin",
-		"Vector3fToolsMixin",
-		"ShipAuraAttritionMixin"
+		"Vector3fToolsMixin"
 	],
 	"client": [],
 	"server": []

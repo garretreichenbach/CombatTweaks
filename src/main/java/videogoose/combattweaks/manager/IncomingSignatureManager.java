@@ -216,7 +216,7 @@ public class IncomingSignatureManager {
 
 	private static float safeRecon(SegmentController sc) {
 		try {
-			return sc.getReconStrengthRaw();
+			return sc.getReconStrength();
 		} catch(Exception e) {
 			return 0;
 		}

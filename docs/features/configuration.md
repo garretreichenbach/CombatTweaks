@@ -20,12 +20,18 @@ Client-side settings that are not synced over the network — each player custom
 - `tactical_map_label_detail` — default `2.0`. Label detail: `0` minimal (name+faction), `1` normal (+distance/order), `2` full (+mass/speed/sector).
 - `tactical_map_pinned` — default empty. Pinned selection-panel entities (managed via the map's Pin buttons — not normally hand-edited).
 - `tactical_map_show_auras` — default `true`. Draw [aura](auras.md) bounding spheres on the tactical map.
-- `aura_show_in_world` — default `true`. Draw the [aura](auras.md) pulse in the normal flight view.
 - `aura_affects_root` — default `false`. Whether an Aura Projector also applies its aura to its own ship (rail root).
 
 ## system_config.yml (Server-synced)
 
 Gameplay balance values synced from server to clients. On a dedicated server, only the server's copy is used — clients receive the values automatically on login.
+
+- `armor_hp_value_multiplier` — default `1000.0`. Base multiplier applied to raw armor value totals.
+- `armor_hp_scaling_exponent` — default `0.75`. Sub-linear scaling exponent (1.0 = linear, lower = more diminishing returns for small ships).
+- `armor_hp_lost_per_damage_absorbed` — default `1.0`. Armor HP consumed per point of damage absorbed.
+- `base_armor_hp_bleed_through_start` — default `0.9`. Fraction of max Armor HP below which damage starts bleeding through (lower = tougher armor).
+- `armor_hp_absorption_effect_1_sub` — default `-7.5`. Chamber 1: percentage points added to the bleed-through start.
+- `armor_hp_absorption_effect_2_sub` — default `-7.5`. Chamber 2: percentage points added to the bleed-through start.
 
 ### Auras
 

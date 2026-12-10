@@ -1,12 +1,10 @@
 package videogoose.combattweaks;
 
-import api.event.faction.FactionRelationQueryListener;
-import org.schema.game.server.test.world.WorldTests;
-import api.block.BlockConfig;
+import api.config.BlockConfig;
 import api.mod.StarMod;
 import api.network.packets.PacketUtil;
-import api.config.registry.UniversalRegistry;
-import api.render.texture.StarLoaderTexture;
+import api.utils.registry.UniversalRegistry;
+import api.utils.textures.StarLoaderTexture;
 import org.schema.game.client.view.mainmenu.GuidesRegistry;
 import org.schema.schine.graphicsengine.core.GLFW;
 import org.schema.schine.graphicsengine.core.GraphicsContext;
@@ -16,8 +14,8 @@ import org.schema.schine.resource.ResourceLoader;
 import videogoose.combattweaks.element.block.BlockRegistry;
 import videogoose.combattweaks.manager.*;
 import videogoose.combattweaks.network.client.*;
+import videogoose.combattweaks.network.server.SendArmorHPSyncPacket;
 import videogoose.combattweaks.network.server.SendAuraSyncPacket;
-import videogoose.combattweaks.test.AuraWorldTests;
 import videogoose.combattweaks.network.server.SendIncomingSignaturesPacket;
 
 import java.util.Collections;
@@ -56,9 +54,6 @@ public class CombatTweaks extends StarMod {
 		RepairManager.getInstance(); // Initialize repair manager
 		IncomingSignatureManager.getInstance(); // Initialize incoming-signature detector
 		AuraManager.getInstance(); // Initialize aura broadcaster
-		// In-world tests (/run_tests aura/*): the "aura" setup/expect keys and the test factions' relations.
-		WorldTests.addExtension(new AuraWorldTests());
-		FactionRelationQueryListener.TYPE.register(AuraWorldTests.RELATIONS, this);
 		registerPackets();
 		overwriteTextures();
 	}
@@ -94,6 +89,7 @@ public class CombatTweaks extends StarMod {
 		registrar.registerFromResource(key, label, "Tactical Map", "guides/features/tactical-map.md", this);
 		registrar.registerFromResource(key, label, "Fleet Orders", "guides/features/fleet-orders.md", this);
 		registrar.registerFromResource(key, label, "Incoming Signatures", "guides/features/incoming-signatures.md", this);
+		registrar.registerFromResource(key, label, "Armor HP System", "guides/features/armor-hp.md", this);
 		registrar.registerFromResource(key, label, "Auras", "guides/features/auras.md", this);
 		registrar.registerFromResource(key, label, "Aura Disruptor", "guides/features/aura-disruptor.md", this);
 		registrar.registerFromResource(key, label, "Warhead Pre-Charger", "guides/features/warhead-pre-charger.md", this);
@@ -106,16 +102,18 @@ public class CombatTweaks extends StarMod {
 	}
 
 	private void registerPackets() {
-		PacketUtil.registerPacket(this, SendAttackPacket.class);
-		PacketUtil.registerPacket(this, SendDefensePacket.class);
-		PacketUtil.registerPacket(this, SendIdlePacket.class);
-		PacketUtil.registerPacket(this, SendMinePacket.class);
-		PacketUtil.registerPacket(this, SendRepairPacket.class);
-		PacketUtil.registerPacket(this, SendMoveToPacket.class);
-		PacketUtil.registerPacket(this, SendMoveToPositionPacket.class);
-		PacketUtil.registerPacket(this, SendThrustBlastPacket.class);
-		PacketUtil.registerPacket(this, SendSupportingFirePacket.class);
-		PacketUtil.registerPacket(this, SendAuraSyncPacket.class);
-		PacketUtil.registerPacket(this, SendIncomingSignaturesPacket.class);
+		PacketUtil.registerPacket(SendAttackPacket.class);
+		PacketUtil.registerPacket(SendDefensePacket.class);
+		PacketUtil.registerPacket(SendIdlePacket.class);
+		PacketUtil.registerPacket(SendMinePacket.class);
+		PacketUtil.registerPacket(SendRepairPacket.class);
+		PacketUtil.registerPacket(SendMoveToPacket.class);
+		PacketUtil.registerPacket(SendMoveToPositionPacket.class);
+		PacketUtil.registerPacket(SendThrustBlastPacket.class);
+		PacketUtil.registerPacket(SendSupportingFirePacket.class);
+		PacketUtil.registerPacket(SendArmorHPSyncPacket.class);
+		PacketUtil.registerPacket(SendAuraSyncPacket.class);
+		PacketUtil.registerPacket(SendIncomingSignaturesPacket.class);
+		PacketUtil.registerPacket(RequestArmorSyncPacket.class);
 	}
 }

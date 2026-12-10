@@ -1,33 +1,42 @@
 package videogoose.combattweaks.manager;
 
 import api.common.GameClient;
-import api.entity.SegmentControllerUtils;
-import api.event.EventResult;
-import api.event.entity.ShipJumpEngageListener;
-import api.event.gui.HudCreateListener;
-import api.event.input.KeyPressListener;
-import api.event.lifecycle.ManagerContainerRegisterListener;
-import api.event.lifecycle.RegisterAddonsListener;
-import api.event.lifecycle.RegisterConfigGroupsListener;
-import api.event.lifecycle.ServerInitializeListener;
-import api.event.render.RegisterWorldDrawersListener;
-import api.event.systems.CustomAddOnUseListener;
-import api.event.systems.ReactorRecalibrateListener;
-import api.event.weapon.ShipAIEntityAttemptToShootListener;
+import api.listener.Listener;
+import api.listener.events.draw.RegisterWorldDrawersEvent;
+import api.listener.events.entity.ShipJumpEngageEvent;
+import api.listener.events.gui.HudCreateEvent;
+import api.listener.events.gui.StructureStatsGroupsAddEvent;
+import api.listener.events.gui.TargetPanelCreateEvent;
+import api.listener.events.input.KeyPressEvent;
+import api.listener.events.register.ManagerContainerRegisterEvent;
+import api.listener.events.register.RegisterAddonsEvent;
+import api.listener.events.register.RegisterConfigGroupsEvent;
+import api.listener.events.systems.ReactorRecalibrateEvent;
+import api.listener.fastevents.FastListenerCommon;
+import api.mod.StarLoader;
 import api.network.packets.PacketUtil;
-import api.player.PlayerUtils;
-import org.schema.schine.graphicsengine.core.GLFW;
+import api.utils.game.PlayerUtils;
+import api.utils.game.SegmentControllerUtils;
+import org.lwjgl.input.Keyboard;
 import org.schema.schine.input.KeyboardMappings;
 import org.schema.game.common.controller.ManagedUsableSegmentController;
 import org.schema.game.common.controller.elements.ManagerModuleCollection;
+import org.schema.game.common.controller.elements.ManagerModuleSingle;
+import org.schema.game.common.controller.elements.VoidElementManager;
+import org.schema.game.common.data.element.ElementKeyMap;
 import videogoose.combattweaks.CombatTweaks;
 import videogoose.combattweaks.effect.ConfigGroupRegistry;
 import videogoose.combattweaks.element.block.BlockRegistry;
+import videogoose.combattweaks.gui.elements.AdvancedStructureStatsArmor;
 import videogoose.combattweaks.gui.tacticalmap.TacticalMapGUIDrawer;
+import videogoose.combattweaks.listener.ArmorRepairBeamListener;
 import videogoose.combattweaks.listener.AuraProjectorAddOnUseListener;
+import videogoose.combattweaks.listener.DamageReductionByArmorCalcListenerImpl;
 import videogoose.combattweaks.listener.MiningSalvageListener;
 import videogoose.combattweaks.listener.ShipAIShootListenerImpl;
 import videogoose.combattweaks.network.client.SendThrustBlastPacket;
+import videogoose.combattweaks.system.armor.ArmorHPCollection;
+import videogoose.combattweaks.system.armor.ArmorHPUnit;
 import videogoose.combattweaks.system.aura.AuraProjectorAddOn;
 import videogoose.combattweaks.system.aura.OffenseAuraAddOn;
 import videogoose.combattweaks.system.aura.SupportAuraAddOn;
@@ -36,6 +45,7 @@ import videogoose.combattweaks.system.weapon.auradisruptor.AuraDisruptorBeamElem
 public class EventManager {
 
 	public static ShipAIShootListenerImpl shipAIShootListener;
+	public static DamageReductionByArmorCalcListenerImpl damageReductionByArmorCalcListener;
 	public static MiningSalvageListener miningSalvageListener;
 
 	/** Movement keys whose in-flight double-tap fires a Thrust Blast (ported from BetterChambers). */
@@ -49,102 +59,150 @@ public class EventManager {
 
 	public static void initialize(CombatTweaks instance) {
 
-		ShipAIEntityAttemptToShootListener.TYPE.register(shipAIShootListener = new ShipAIShootListenerImpl(), instance);
-		CustomAddOnUseListener.TYPE.register(miningSalvageListener = new MiningSalvageListener(), instance);
-		CustomAddOnUseListener.TYPE.register(new AuraProjectorAddOnUseListener(), instance);
+		FastListenerCommon.shipAIEntityAttemptToShootListeners.add(shipAIShootListener = new ShipAIShootListenerImpl());
+		FastListenerCommon.damageReductionByArmorCalcListeners.add(damageReductionByArmorCalcListener = new DamageReductionByArmorCalcListenerImpl());
+		FastListenerCommon.repairBeamHitListeners.add(new ArmorRepairBeamListener());
+		FastListenerCommon.customAddOnUseListeners.add(miningSalvageListener = new MiningSalvageListener());
+		FastListenerCommon.customAddOnUseListeners.add(new AuraProjectorAddOnUseListener());
 
-		HudCreateListener.TYPE.register((hud, state, elements, isServer) -> HudManager.initializeHud(state, elements), instance);
-
-		ShipJumpEngageListener.TYPE.register((context, isServer) -> {
-			try {
-				if(context.getController() != null && context.getNewSector() != null) {
-					IncomingSignatureManager.getInstance().recordJump(context.getController().getId(), context.getNewSector());
-				}
-			} catch(Exception ignored) {
+		StarLoader.registerListener(HudCreateEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(HudCreateEvent event) {
+				HudManager.initializeHud(event);
 			}
-			return EventResult.CONTINUE;
 		}, instance);
 
+		StarLoader.registerListener(ShipJumpEngageEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(ShipJumpEngageEvent event) {
+				try {
+					if(event.getController() != null && event.getNewSector() != null) {
+						IncomingSignatureManager.getInstance().recordJump(event.getController().getId(), event.getNewSector());
+					}
+				} catch(Exception ignored) {
+				}
+			}
+		}, instance);
 
-		KeyPressListener.TYPE.register((event, isServer) -> {
-			if(GameClient.getClientState().getController().getPlayerInputs().isEmpty() && !GameClient.getClientState().getGlobalGameControlManager().getIngameControlManager().getChatControlManager().isActive()) {
-				if(GameClient.getClientPlayerState().getFirstControlledTransformableWOExc() != null && event.isPressed()) {
-					KeyboardMappings tacticalKey = CombatTweaks.getInstance().tacticalMapKey;
-					boolean isTacticalKey = tacticalKey != null && event.getKey() == tacticalKey.getMapping();
-					if((event.getKey() == GLFW.GLFW_KEY_ESCAPE || isTacticalKey) && TacticalMapGUIDrawer.getInstance().toggleDraw) {
-						if(event.getKey() == GLFW.GLFW_KEY_ESCAPE && TacticalMapGUIDrawer.getInstance().placementActive) {
-							// Esc during placement cancels the placement and keeps the tactical map open.
-							TacticalMapGUIDrawer.getInstance().requestCancelPlacement = true;
-						} else {
-							TacticalMapGUIDrawer.getInstance().toggleDraw();
-						}
-					} else {
-						try {
-							if(isTacticalKey && GameClient.getClientState().getController().getPlayerInputs().isEmpty()) {
+		StarLoader.registerListener(TargetPanelCreateEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(TargetPanelCreateEvent event) {
+				HudManager.initializeTargetPanel(event);
+			}
+		}, instance);
+
+		StarLoader.registerListener(KeyPressEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(KeyPressEvent event) {
+				if(GameClient.getClientState().getController().getPlayerInputs().isEmpty() && !GameClient.getClientState().getGlobalGameControlManager().getIngameControlManager().getChatControlManager().isActive()) {
+					if(GameClient.getClientPlayerState().getFirstControlledTransformableWOExc() != null && event.isKeyDown()) {
+						boolean isTacticalKey = event.isMapping(CombatTweaks.getInstance().tacticalMapKey);
+						if((event.getKey() == Keyboard.KEY_ESCAPE || isTacticalKey) && TacticalMapGUIDrawer.getInstance().toggleDraw) {
+							if(event.getKey() == Keyboard.KEY_ESCAPE && TacticalMapGUIDrawer.getInstance().placementActive) {
+								// Esc during placement cancels the placement and keeps the tactical map open.
+								TacticalMapGUIDrawer.getInstance().requestCancelPlacement = true;
+							} else {
 								TacticalMapGUIDrawer.getInstance().toggleDraw();
 							}
-						} catch(Exception exception) {
-							CombatTweaks.getInstance().logException("Error processing tactical map key press", exception);
+						} else {
+							try {
+								if(isTacticalKey && event.isKeyDown() && GameClient.getClientState().getController().getPlayerInputs().isEmpty()) {
+									TacticalMapGUIDrawer.getInstance().toggleDraw();
+								}
+							} catch(Exception exception) {
+								CombatTweaks.getInstance().logException("Error processing tactical map key press", exception);
+							}
 						}
 					}
 				}
 			}
 		}, instance);
 
+
 		// Thrust Blast: double-tapping a movement key while piloting in flight fires the vanilla Take-Off effect.
-		KeyPressListener.TYPE.register((event, isServer) -> {
-			try {
-				int key = KeyboardMappings.getEventKeySingle(event);
-				if(lastThrustKey == key) {
-					if(lastThrustKeyMs > 0 && System.currentTimeMillis() - lastThrustKeyMs < THRUST_DOUBLE_TAP_MS) {
-						if(GameClient.getClientState() != null
-								&& GameClient.getClientState().isInFlightMode()
-								&& PlayerUtils.getCurrentControl(GameClient.getClientPlayerState()) instanceof ManagedUsableSegmentController<?> control) {
-							for(KeyboardMappings mapping : THRUST_BLAST_KEYS) {
-								if(mapping.getMapping() == key && mapping.isDown(GameClient.getClientState())) {
-									PacketUtil.sendPacketToServer(new SendThrustBlastPacket(control));
-									break;
+		StarLoader.registerListener(KeyPressEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(KeyPressEvent event) {
+				try {
+					int key = KeyboardMappings.getEventKeySingle(event.getRawEvent());
+					if(lastThrustKey == key) {
+						if(lastThrustKeyMs > 0 && System.currentTimeMillis() - lastThrustKeyMs < THRUST_DOUBLE_TAP_MS) {
+							if(GameClient.getClientState() != null
+									&& GameClient.getClientState().isInFlightMode()
+									&& PlayerUtils.getCurrentControl(GameClient.getClientPlayerState()) instanceof ManagedUsableSegmentController<?> control) {
+								for(KeyboardMappings mapping : THRUST_BLAST_KEYS) {
+									if(mapping.getMapping() == key && mapping.isDown(GameClient.getClientState())) {
+										PacketUtil.sendPacketToServer(new SendThrustBlastPacket(control));
+										break;
+									}
 								}
 							}
 						}
+						lastThrustKeyMs = System.currentTimeMillis();
 					}
-					lastThrustKeyMs = System.currentTimeMillis();
+					lastThrustKey = key;
+				} catch(Exception exception) {
+					CombatTweaks.getInstance().logException("Error processing thrust blast key press", exception);
 				}
-				lastThrustKey = key;
-			} catch(Exception exception) {
-				CombatTweaks.getInstance().logException("Error processing thrust blast key press", exception);
 			}
 		}, instance);
 
-		RegisterConfigGroupsListener.TYPE.register((pool, groups, isServer) -> ConfigGroupRegistry.registerEffects(groups), instance);
+		StarLoader.registerListener(RegisterConfigGroupsEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(RegisterConfigGroupsEvent event) {
+				ConfigGroupRegistry.registerEffects(event.getModConfigGroups());
+			}
+		}, instance);
 
 		// Attach both aura projector addons (support + offense) to every ship's manager container so either can be
 		// player-activated. They're mutually exclusive at the chamber level, so at most one is ever usable.
-		// The addons register themselves with the container in their constructor.
-		RegisterAddonsListener.TYPE.register((container, isServer) -> {
-			new SupportAuraAddOn(container);
-			new OffenseAuraAddOn(container);
+		StarLoader.registerListener(RegisterAddonsEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(RegisterAddonsEvent event) {
+				event.addModule(new SupportAuraAddOn(event.getContainer()));
+				event.addModule(new OffenseAuraAddOn(event.getContainer()));
+			}
 		}, instance);
 
 		// Recompute aura range/effects when a ship's reactor (chambers) changes — for whichever aura it runs.
-		ReactorRecalibrateListener.TYPE.register((implementation, isServer) -> {
-			if(implementation.getSegmentController() instanceof ManagedUsableSegmentController<?> controller) {
-				AuraProjectorAddOn.recalibrateAll(controller, implementation);
+		StarLoader.registerListener(ReactorRecalibrateEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(ReactorRecalibrateEvent event) {
+				if(event.getImplementation().getSegmentController() instanceof ManagedUsableSegmentController<?>) {
+					AuraProjectorAddOn.recalibrateAll((ManagedUsableSegmentController<?>) event.getImplementation().getSegmentController(), event);
+				}
 			}
 		}, instance);
 
-		// Entity ids are reused across worlds, so drop auras/claims left over from a previous server in this JVM.
-		ServerInitializeListener.TYPE.register((controller, serverState, isServer) -> AuraManager.getInstance().reset(), instance);
-
-		RegisterWorldDrawersListener.TYPE.register((worldDrawer, drawers, isServer) -> {
-			if(TacticalMapGUIDrawer.getInstance() == null) {
-				drawers.add(new TacticalMapGUIDrawer());
+		StarLoader.registerListener(RegisterWorldDrawersEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(RegisterWorldDrawersEvent event) {
+				if(TacticalMapGUIDrawer.getInstance() == null) {
+					event.getModDrawables().add(new TacticalMapGUIDrawer());
+				}
 			}
 		}, instance);
 
-		ManagerContainerRegisterListener.TYPE.register((context, isServer) -> {
-			// Attach the Aura Disruptor weapon system (computer/module pair) so ships can mount and fire it.
-			context.addModuleCollection(new ManagerModuleCollection(new AuraDisruptorBeamElementManager(context.getSegmentController()), BlockRegistry.AURA_DISRUPTOR_COMPUTER.getId(), BlockRegistry.AURA_DISRUPTOR_MODULE.getId()));
+		StarLoader.registerListener(ManagerContainerRegisterEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(ManagerContainerRegisterEvent event) {
+				VoidElementManager<ArmorHPUnit, ArmorHPCollection> armorHPManager = new VoidElementManager<>(event.getSegmentController(), ArmorHPCollection.class);
+				event.addModuleCollection(new ManagerModuleSingle<>(armorHPManager, ElementKeyMap.CORE_ID, ElementKeyMap.CORE_ID) {
+					@Override
+					public boolean needsAnyUpdate() {
+						return getCollectionManager().needsUpdate();
+					}
+				});
+				// Attach the Aura Disruptor weapon system (computer/module pair) so ships can mount and fire it.
+				event.addModuleCollection(new ManagerModuleCollection(new AuraDisruptorBeamElementManager(event.getSegmentController()), BlockRegistry.AURA_DISRUPTOR_COMPUTER.getId(), BlockRegistry.AURA_DISRUPTOR_MODULE.getId()));
+			}
+		}, instance);
+
+		StarLoader.registerListener(StructureStatsGroupsAddEvent.class, new Listener<>() {
+			@Override
+			public void onEvent(StructureStatsGroupsAddEvent event) {
+				event.addGroup(new AdvancedStructureStatsArmor(event.getAdvancedStructureStats()));
+			}
 		}, instance);
 	}
 }

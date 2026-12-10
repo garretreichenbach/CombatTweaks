@@ -1,9 +1,9 @@
 package videogoose.combattweaks.config;
 
 import api.mod.StarMod;
-import api.config.simpleconfig.SimpleConfigBool;
-import api.config.simpleconfig.SimpleConfigContainer;
-import api.config.simpleconfig.SimpleConfigDouble;
+import api.utils.simpleconfig.SimpleConfigBool;
+import api.utils.simpleconfig.SimpleConfigContainer;
+import api.utils.simpleconfig.SimpleConfigDouble;
 
 public class MainConfig extends SimpleConfigContainer {
 
@@ -43,9 +43,6 @@ public class MainConfig extends SimpleConfigContainer {
 
 	public final SimpleConfigBool tacticalMapShowAuras =
 			new SimpleConfigBool(this, "tactical_map_show_auras", true, "Draw bounding spheres on the tactical map around ships projecting combat auras.");
-
-	public final SimpleConfigBool auraShowInWorld =
-			new SimpleConfigBool(this, "aura_show_in_world", true, "Draw a pulse expanding from ships projecting combat auras in the normal flight view.");
 
 	// --- Aura behaviour ---
 	public final SimpleConfigBool auraAffectsRoot =

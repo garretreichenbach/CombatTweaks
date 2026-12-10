@@ -1,10 +1,31 @@
 package videogoose.combattweaks.config;
 
 import api.mod.StarMod;
-import api.config.simpleconfig.SimpleConfigContainer;
-import api.config.simpleconfig.SimpleConfigDouble;
+import api.utils.simpleconfig.SimpleConfigContainer;
+import api.utils.simpleconfig.SimpleConfigDouble;
 
 public class SystemConfig extends SimpleConfigContainer {
+
+	public final SimpleConfigDouble armorHpValueMultiplier =
+			new SimpleConfigDouble(this, "armor_hp_value_multiplier", 1000.0, "Base multiplier applied to raw armor value totals");
+
+	public final SimpleConfigDouble armorHpScalingExponent =
+			new SimpleConfigDouble(this, "armor_hp_scaling_exponent", 0.75, "Sub-linear scaling exponent (1.0 = linear, lower = more diminishing returns for small ships)");
+
+	public final SimpleConfigDouble armorHpLostPerDamageAbsorbed =
+			new SimpleConfigDouble(this, "armor_hp_lost_per_damage_absorbed", 1.0, "Armor HP consumed per point of damage absorbed");
+
+	public final SimpleConfigDouble baseArmorHpBleedThroughStart =
+			new SimpleConfigDouble(this, "base_armor_hp_bleed_through_start", 0.9, "Fraction of max Armor HP below which damage starts bleeding through (lower = tougher armor)");
+
+	public final SimpleConfigDouble armorHpAbsorptionEffect1Sub =
+			new SimpleConfigDouble(this, "armor_hp_absorption_effect_1_sub", -7.5, "Chamber 1: percentage points added to the bleed-through start (negative = tougher armor)");
+
+	public final SimpleConfigDouble armorHpAbsorptionEffect2Sub =
+			new SimpleConfigDouble(this, "armor_hp_absorption_effect_2_sub", -7.5, "Chamber 2: percentage points added to the bleed-through start (negative = tougher armor)");
+
+	public final SimpleConfigDouble armorHpRepairFractionPerSecond =
+			new SimpleConfigDouble(this, "armor_hp_repair_fraction_per_second", 0.05, "Fraction of a repair target's max Armor HP restored per second by each active repair beam (0.05 = 5%/s, ~20s from empty to full).");
 
 	public final SimpleConfigDouble auraBaseChamberRangeSet =
 			new SimpleConfigDouble(this, "aura_base_chamber_range_set", 0.2, "Base aura range set by the Aura Projector chamber, as a fraction of sector size.");
@@ -26,7 +47,7 @@ public class SystemConfig extends SimpleConfigContainer {
 			new SimpleConfigDouble(this, "aura_disruptor_power_multiplier", 1.5, "Multiplier applied to Aura Disruptor beam power when draining a projector's aura power.");
 
 	public final SimpleConfigDouble auraRegenPercentPerUpdate =
-			new SimpleConfigDouble(this, "aura_regen_percent_per_update", 0.05, "Fraction of max aura power regenerated each projector update (300 ticks), whether or not the aura is up. A collapsed aura can't be re-activated until it is full again.");
+			new SimpleConfigDouble(this, "aura_regen_percent_per_update", 0.05, "Fraction of current aura power regenerated each projector update tick.");
 
 	public final SimpleConfigDouble auraMinSizePercent =
 			new SimpleConfigDouble(this, "aura_min_size_percent", 0.15, "Minimum projector/target reactor-level ratio for an aura to affect a ship (smaller ships can't aura much larger ones).");

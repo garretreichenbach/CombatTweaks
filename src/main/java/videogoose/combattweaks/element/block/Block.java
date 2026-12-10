@@ -1,6 +1,6 @@
 package videogoose.combattweaks.element.block;
 
-import api.block.BlockConfig;
+import api.config.BlockConfig;
 import org.schema.game.common.data.element.ElementInformation;
 import videogoose.combattweaks.CombatTweaks;
 

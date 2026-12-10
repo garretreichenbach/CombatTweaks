@@ -1,6 +1,9 @@
 package videogoose.combattweaks.effect;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import org.schema.game.common.data.blockeffects.config.ConfigGroup;
+import videogoose.combattweaks.effect.defense.armor.ArmorHPAbsorptionEffect1;
+import videogoose.combattweaks.effect.defense.armor.ArmorHPAbsorptionEffect2;
 import videogoose.combattweaks.effect.offense.aura.TargetingJammerAuraEffect1;
 import videogoose.combattweaks.effect.offense.aura.TargetingJammerAuraEffect2;
 import videogoose.combattweaks.effect.offense.warhead.WarheadPreChargerEffect1;
@@ -10,9 +13,12 @@ import videogoose.combattweaks.effect.support.aura.AuraRangeBoostEffect1;
 import videogoose.combattweaks.effect.support.aura.AuraRangeBoostEffect2;
 import videogoose.combattweaks.effect.support.shield.ShieldAuraCapacityEffect1;
 import videogoose.combattweaks.effect.support.shield.ShieldAuraCapacityEffect2;
-import java.util.Collection;
 
 public enum ConfigGroupRegistry {
+	//Defense
+	ARMOR_HP_ABSORPTION_1(new ArmorHPAbsorptionEffect1()),
+	ARMOR_HP_ABSORPTION_2(new ArmorHPAbsorptionEffect2()),
+
 	//Aura (ported from BetterChambers)
 	AURA_BASE_EFFECT(new AuraBaseEffect()),
 	AURA_RANGE_BOOST_EFFECT_1(new AuraRangeBoostEffect1()),
@@ -41,12 +47,12 @@ public enum ConfigGroupRegistry {
 		return configEffectGroup.id;
 	}
 
-	public static void registerEffects(Collection<ConfigGroup> configGroups) {
+	public static void registerEffects(ObjectArrayFIFOQueue<ConfigGroup> configGroups) {
 		// Ensure custom status-effect types (e.g. AURA_RANGE) are registered before any effect references them.
 		StatusEffectRegistry.touch();
 		for(ConfigGroupRegistry registry : values()) {
 			registry.configEffectGroup.createElements();
-			configGroups.add(registry.configEffectGroup);
+			configGroups.enqueue(registry.configEffectGroup);
 		}
 	}
 }

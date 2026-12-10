@@ -2,16 +2,16 @@ package videogoose.combattweaks.gui.tacticalmap;
 
 import api.common.GameClient;
 import api.common.GameCommon;
-import api.render.ModWorldDrawer;
-import api.player.PlayerUtils;
+import api.network.packets.PacketUtil;
+import api.utils.draw.ModWorldDrawer;
+import api.utils.game.PlayerUtils;
 import com.bulletphysics.linearmath.Transform;
 import org.lwjgl.BufferUtils;
-import org.schema.schine.input.Keyboard;
-import org.schema.schine.graphicsengine.core.GLFW;
-
-import static org.lwjgl.glfw.GLFW.glfwGetFramebufferSize;
-import org.schema.schine.input.Mouse;
+import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.util.glu.Project;
 import org.schema.common.util.ByteUtil;
 import org.schema.common.util.StringTools;
 import org.schema.common.util.linAlg.Vector3fTools;
@@ -39,16 +39,15 @@ import org.schema.schine.input.InputType;
 import org.schema.schine.input.KeyboardMappings;
 import videogoose.combattweaks.CombatTweaks;
 import videogoose.combattweaks.manager.ConfigManager;
-import api.entity.SegmentControllerUtils;
-import org.schema.game.common.controller.elements.ElementCollectionManager;
 import org.schema.game.common.controller.elements.ShieldAddOn;
 import org.schema.game.common.controller.elements.ShieldContainerInterface;
 import org.schema.game.common.controller.elements.ShieldLocal;
 import org.schema.game.common.controller.elements.ShieldLocalAddOn;
 import org.schema.game.common.data.ManagedSegmentController;
 import videogoose.combattweaks.manager.MoveManager;
+import videogoose.combattweaks.network.client.RequestArmorSyncPacket;
 import org.schema.game.common.data.player.faction.FactionRelation;
-import org.schema.game.common.controller.elements.armorhp.ArmorHPCollection;
+import videogoose.combattweaks.system.armor.ArmorHPCollection;
 import videogoose.combattweaks.system.aura.AuraState;
 import videogoose.combattweaks.system.signature.IncomingSignature;
 import videogoose.combattweaks.utils.AIUtils;
@@ -134,11 +133,6 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	private static final Vector4f AURA_OFFENSE = new Vector4f(1.0f, 0.5f, 0.1f, 1.0f);
 	/** Base alpha for the translucent aura sphere fill (scaled by aura power). */
 	private static final float AURA_FILL_ALPHA = 0.12f;
-	/** One pulse: a shell expanding from the projector to the aura's edge over this many ms, fading as it goes. */
-	private static final long AURA_PULSE_PERIOD_MS = 2500;
-	/** Peak pulse-shell alpha on the tactical map / in the world view (in-world is fainter: it washes over the screen). */
-	private static final float AURA_PULSE_ALPHA_MAP = 0.22f;
-	private static final float AURA_PULSE_ALPHA_WORLD = 0.10f;
 	private static TacticalMapGUIDrawer instance;
 	public final Vector3f labelOffset;
 	public final ConcurrentHashMap<Integer, TacticalMapEntityIndicator> drawMap = new ConcurrentHashMap<>();
@@ -149,7 +143,6 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	private final javax.vecmath.Matrix3f crBasisT = new javax.vecmath.Matrix3f();
 	private final Vector3f crCamPos = new Vector3f();
 	private final Transform relTransform = new Transform();
-	private final Transform shellTransform = new Transform();
 	/**
 	 * Camera world position captured for the current dotted-line batch.
 	 */
@@ -222,6 +215,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	private boolean initialized;
 	private boolean firstTime = true;
 	private long updateTimer;
+	private TacticalMapShaderOverlay shaderOverlay;
 	/** The game camera that was active when the map was opened, restored verbatim on close. */
 	private Camera previousCamera;
 	private int lastKnownWidth = -1;
@@ -243,35 +237,35 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	 * Emits 12 GL_LINES edges of an axis-aligned bounding box. Must be called inside a GL_LINES begin/end or standalone.
 	 */
 	private static void drawAABBLines(float x0, float y0, float z0, float x1, float y1, float z1) {
-		Immediate.begin(GL11.GL_LINES);
+		GL11.glBegin(GL11.GL_LINES);
 		// Bottom face
-		Immediate.vertex(x0, y0, z0);
-		Immediate.vertex(x1, y0, z0);
-		Immediate.vertex(x1, y0, z0);
-		Immediate.vertex(x1, y0, z1);
-		Immediate.vertex(x1, y0, z1);
-		Immediate.vertex(x0, y0, z1);
-		Immediate.vertex(x0, y0, z1);
-		Immediate.vertex(x0, y0, z0);
+		GL11.glVertex3f(x0, y0, z0);
+		GL11.glVertex3f(x1, y0, z0);
+		GL11.glVertex3f(x1, y0, z0);
+		GL11.glVertex3f(x1, y0, z1);
+		GL11.glVertex3f(x1, y0, z1);
+		GL11.glVertex3f(x0, y0, z1);
+		GL11.glVertex3f(x0, y0, z1);
+		GL11.glVertex3f(x0, y0, z0);
 		// Top face
-		Immediate.vertex(x0, y1, z0);
-		Immediate.vertex(x1, y1, z0);
-		Immediate.vertex(x1, y1, z0);
-		Immediate.vertex(x1, y1, z1);
-		Immediate.vertex(x1, y1, z1);
-		Immediate.vertex(x0, y1, z1);
-		Immediate.vertex(x0, y1, z1);
-		Immediate.vertex(x0, y1, z0);
+		GL11.glVertex3f(x0, y1, z0);
+		GL11.glVertex3f(x1, y1, z0);
+		GL11.glVertex3f(x1, y1, z0);
+		GL11.glVertex3f(x1, y1, z1);
+		GL11.glVertex3f(x1, y1, z1);
+		GL11.glVertex3f(x0, y1, z1);
+		GL11.glVertex3f(x0, y1, z1);
+		GL11.glVertex3f(x0, y1, z0);
 		// Vertical edges
-		Immediate.vertex(x0, y0, z0);
-		Immediate.vertex(x0, y1, z0);
-		Immediate.vertex(x1, y0, z0);
-		Immediate.vertex(x1, y1, z0);
-		Immediate.vertex(x1, y0, z1);
-		Immediate.vertex(x1, y1, z1);
-		Immediate.vertex(x0, y0, z1);
-		Immediate.vertex(x0, y1, z1);
-		Immediate.end();
+		GL11.glVertex3f(x0, y0, z0);
+		GL11.glVertex3f(x0, y1, z0);
+		GL11.glVertex3f(x1, y0, z0);
+		GL11.glVertex3f(x1, y1, z0);
+		GL11.glVertex3f(x1, y0, z1);
+		GL11.glVertex3f(x1, y1, z1);
+		GL11.glVertex3f(x0, y0, z1);
+		GL11.glVertex3f(x0, y1, z1);
+		GL11.glEnd();
 	}
 
 	private static Vector4f signatureColor(int relation) {
@@ -344,11 +338,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	}
 
 	private Vector3f loadCameraRelativeModelview() {
-		return loadCameraRelativeModelview(camera);
-	}
-
-	private Vector3f loadCameraRelativeModelview(Camera cam) {
-		Transform view = cam.lookAt(false); // compute view (rotation + -basis*eye), don't load it
+		Transform view = camera.lookAt(false); // compute view (rotation + -basis*eye), don't load it
 		crBasisT.set(view.basis);
 		crBasisT.transpose();
 		crCamPos.set(view.origin);
@@ -389,7 +379,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 
 	/**
 	 * Replace the active-aura set (called from the aura sync packet on the client). Keyed by projecting
-	 * entity id so {@link #drawAuras} can look each up by projector.
+	 * entity id so {@link #drawAuraSpheres()} can look each up against the on-screen entity indicators.
 	 */
 	public void setActiveAuras(java.util.List<AuraState> auras) {
 		java.util.Map<Integer, AuraState> map = new java.util.HashMap<>();
@@ -467,12 +457,12 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			return false;
 		}
 		GL_OBJ_COORDS.clear();
-		if(!GlUtil.gluUnProject(winX, winY, 0.0f, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_OBJ_COORDS)) {
+		if(!Project.gluUnProject(winX, winY, 0.0f, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_OBJ_COORDS)) {
 			return false;
 		}
 		float nx = GL_OBJ_COORDS.get(0), ny = GL_OBJ_COORDS.get(1), nz = GL_OBJ_COORDS.get(2);
 		GL_OBJ_COORDS.clear();
-		if(!GlUtil.gluUnProject(winX, winY, 1.0f, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_OBJ_COORDS)) {
+		if(!Project.gluUnProject(winX, winY, 1.0f, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_OBJ_COORDS)) {
 			return false;
 		}
 		float fx = GL_OBJ_COORDS.get(0), fy = GL_OBJ_COORDS.get(1), fz = GL_OBJ_COORDS.get(2);
@@ -541,9 +531,9 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glPushMatrix();
 		GlUtil.glLoadIdentity();
 		placeCamPos.set(loadCameraRelativeModelview());
-		GlUtil.glLineWidth(2.0f);
+		GL11.glLineWidth(2.0f);
 		GlUtil.glEnable(GL11.GL_DEPTH_TEST);
-		GlUtil.glDepthMask(false);
+		GL11.glDepthMask(false);
 
 		// Range rings on the reference plane around the fleet centroid, each labelled with its distance.
 		if(placeFleetCentroidValid && s > 0) {
@@ -564,21 +554,21 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			drawPlanarCircle(placeX, placePlaneY, placeZ, markerR, 1.0f, 1.0f, 1.0f, 0.7f);
 			if(placeFleetCentroidValid) {
 				GlUtil.glColor4f(0.6f, 0.8f, 1.0f, 0.5f);
-				Immediate.begin(GL11.GL_LINES);
-				Immediate.vertex(placeFleetCentroid.x - placeCamPos.x, placePlaneY - placeCamPos.y, placeFleetCentroid.z - placeCamPos.z);
-				Immediate.vertex(placeX - placeCamPos.x, placePlaneY - placeCamPos.y, placeZ - placeCamPos.z);
-				Immediate.end();
+				GlUtil.glBegin(GL11.GL_LINES);
+				GL11.glVertex3f(placeFleetCentroid.x - placeCamPos.x, placePlaneY - placeCamPos.y, placeFleetCentroid.z - placeCamPos.z);
+				GL11.glVertex3f(placeX - placeCamPos.x, placePlaneY - placeCamPos.y, placeZ - placeCamPos.z);
+				GlUtil.glEnd();
 			}
 			// Vertical stalk from the plane to the chosen height + a marker at the destination point.
 			GlUtil.glColor4f(0.3f, 1.0f, 0.45f, 0.9f);
-			Immediate.begin(GL11.GL_LINES);
-			Immediate.vertex(placeX - placeCamPos.x, placePlaneY - placeCamPos.y, placeZ - placeCamPos.z);
-			Immediate.vertex(placeX - placeCamPos.x, placeY - placeCamPos.y, placeZ - placeCamPos.z);
-			Immediate.end();
+			GlUtil.glBegin(GL11.GL_LINES);
+			GL11.glVertex3f(placeX - placeCamPos.x, placePlaneY - placeCamPos.y, placeZ - placeCamPos.z);
+			GL11.glVertex3f(placeX - placeCamPos.x, placeY - placeCamPos.y, placeZ - placeCamPos.z);
+			GlUtil.glEnd();
 			drawPlanarCircle(placeX, placeY, placeZ, markerR, 0.3f, 1.0f, 0.45f, 0.9f);
 		}
 
-		GlUtil.glDepthMask(true);
+		GL11.glDepthMask(true);
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GlUtil.glPopMatrix(); // modelview
 		GlUtil.glMatrixMode(GL11.GL_PROJECTION);
@@ -596,15 +586,15 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	/** A horizontal circle (in the XZ plane at world height {@code cyWorld}), drawn camera-relative. */
 	private void drawPlanarCircle(float cx, float cyWorld, float cz, float r, float cr, float cg, float cb, float ca) {
 		GlUtil.glColor4f(cr, cg, cb, ca);
-		Immediate.begin(GL11.GL_LINE_LOOP);
+		GlUtil.glBegin(GL11.GL_LINE_LOOP);
 		int seg = 48;
 		for(int i = 0; i < seg; i++) {
 			double ang = 2.0 * Math.PI * i / seg;
 			float x = cx + (float) Math.cos(ang) * r;
 			float z = cz + (float) Math.sin(ang) * r;
-			Immediate.vertex(x - placeCamPos.x, cyWorld - placeCamPos.y, z - placeCamPos.z);
+			GL11.glVertex3f(x - placeCamPos.x, cyWorld - placeCamPos.y, z - placeCamPos.z);
 		}
-		Immediate.end();
+		GlUtil.glEnd();
 	}
 
 	/**
@@ -642,7 +632,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glPushMatrix();
 		GlUtil.glMultMatrix(t);
 		float scale = Math.max(1.0f, s * 0.0009f); // world height of the text
-		GlUtil.scaleModelview(scale, -scale, scale);       // flip Y so the text isn't upside-down on the plane
+		GL11.glScalef(scale, -scale, scale);       // flip Y so the text isn't upside-down on the plane
 		GUITextOverlay o = TacticalMapIndicatorPool.getInstance().acquireLabelOverlay();
 		o.setTextSimple(txt);
 		o.updateTextSize();
@@ -673,8 +663,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		float pad = 8.0f;
 		float panelW = o.getMaxLineWidth() + pad * 2.0f;
 		float panelH = o.getTextHeight() + pad * 2.0f;
-		float px = Mouse.getX() + 22.0f;
-		float py = GLFrame.getHeight() - Mouse.getY() + 22.0f;
+		float px = org.lwjgl.input.Mouse.getX() + 22.0f;
+		float py = GLFrame.getHeight() - org.lwjgl.input.Mouse.getY() + 22.0f;
 		if(px + panelW > GLFrame.getWidth()) {
 			px = GLFrame.getWidth() - panelW - 4.0f;
 		}
@@ -692,10 +682,16 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 
 	public void addSelection(TacticalMapEntityIndicator indicator) {
 		selectedEntities.add(indicator.getEntity());
+		if(shaderOverlay != null) {
+			shaderOverlay.addSelected(indicator.getEntity());
+		}
 	}
 
 	public void removeSelection(TacticalMapEntityIndicator indicator) {
 		selectedEntities.remove(indicator.getEntity());
+		if(shaderOverlay != null) {
+			shaderOverlay.removeSelected(indicator.getEntity());
+		}
 	}
 
 	public void removeAll() {
@@ -751,14 +747,23 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 
 	public void addTurretSelection(Ship turret) {
 		selectedTurrets.put(turret.getId(), turret);
+		if(shaderOverlay != null) {
+			shaderOverlay.addSelectedTurret(turret);
+		}
 	}
 
 	public void removeTurretSelection(Ship turret) {
 		selectedTurrets.remove(turret.getId());
+		if(shaderOverlay != null) {
+			shaderOverlay.removeSelectedTurret(turret);
+		}
 	}
 
 	public void clearSelectedTurrets() {
 		selectedTurrets.clear();
+		if(shaderOverlay != null) {
+			shaderOverlay.clearSelectedTurrets();
+		}
 	}
 
 	public boolean isTurretSelected(Ship turret) {
@@ -895,7 +900,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		selectedPos.x = ByteUtil.modU16(selectedPos.x);
 		selectedPos.y = ByteUtil.modU16(selectedPos.y);
 		selectedPos.z = ByteUtil.modU16(selectedPos.z);
-		Immediate.begin(GL11.GL_LINES);
+		GlUtil.glBegin(GL11.GL_LINES);
 		float size = spacing * 3;
 		float end = (start + (1.0f / 3.0f) * size);
 		float lineAlpha;
@@ -911,57 +916,57 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 				lineAlphaB = 0;
 			}
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(selectedPos.x * spacing, selectedPos.y * spacing, start);
+			GL11.glVertex3f(selectedPos.x * spacing, selectedPos.y * spacing, start);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(selectedPos.x * spacing, selectedPos.y * spacing, end);
+			GL11.glVertex3f(selectedPos.x * spacing, selectedPos.y * spacing, end);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(start, selectedPos.y * spacing, selectedPos.z * spacing);
+			GL11.glVertex3f(start, selectedPos.y * spacing, selectedPos.z * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(end, selectedPos.y * spacing, selectedPos.z * spacing);
+			GL11.glVertex3f(end, selectedPos.y * spacing, selectedPos.z * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(selectedPos.x * spacing, start, selectedPos.z * spacing);
+			GL11.glVertex3f(selectedPos.x * spacing, start, selectedPos.z * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(selectedPos.x * spacing, end, selectedPos.z * spacing);
+			GL11.glVertex3f(selectedPos.x * spacing, end, selectedPos.z * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(selectedPos.x * spacing, (selectedPos.y + 1) * spacing, start);
+			GL11.glVertex3f(selectedPos.x * spacing, (selectedPos.y + 1) * spacing, start);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(selectedPos.x * spacing, (selectedPos.y + 1) * spacing, end);
+			GL11.glVertex3f(selectedPos.x * spacing, (selectedPos.y + 1) * spacing, end);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(start, (selectedPos.y) * spacing, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f(start, (selectedPos.y) * spacing, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(end, (selectedPos.y) * spacing, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f(end, (selectedPos.y) * spacing, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex((selectedPos.x) * spacing, start, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f((selectedPos.x) * spacing, start, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex((selectedPos.x) * spacing, end, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f((selectedPos.x) * spacing, end, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex((selectedPos.x + 1) * spacing, (selectedPos.y) * spacing, start);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, (selectedPos.y) * spacing, start);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex((selectedPos.x + 1) * spacing, (selectedPos.y) * spacing, end);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, (selectedPos.y) * spacing, end);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(start, (selectedPos.y + 1) * spacing, (selectedPos.z) * spacing);
+			GL11.glVertex3f(start, (selectedPos.y + 1) * spacing, (selectedPos.z) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(end, (selectedPos.y + 1) * spacing, (selectedPos.z) * spacing);
+			GL11.glVertex3f(end, (selectedPos.y + 1) * spacing, (selectedPos.z) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex((selectedPos.x + 1) * spacing, start, (selectedPos.z) * spacing);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, start, (selectedPos.z) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex((selectedPos.x + 1) * spacing, end, (selectedPos.z) * spacing);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, end, (selectedPos.z) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex((selectedPos.x + 1) * spacing, (selectedPos.y + 1) * spacing, start);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, (selectedPos.y + 1) * spacing, start);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex((selectedPos.x + 1) * spacing, (selectedPos.y + 1) * spacing, end);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, (selectedPos.y + 1) * spacing, end);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex(start, (selectedPos.y + 1) * spacing, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f(start, (selectedPos.y + 1) * spacing, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex(end, (selectedPos.y + 1) * spacing, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f(end, (selectedPos.y + 1) * spacing, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlpha);
-			Immediate.vertex((selectedPos.x + 1) * spacing, start, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, start, (selectedPos.z + 1) * spacing);
 			GlUtil.glColor4fForced(1, 1, 1, lineAlphaB);
-			Immediate.vertex((selectedPos.x + 1) * spacing, end, (selectedPos.z + 1) * spacing);
+			GL11.glVertex3f((selectedPos.x + 1) * spacing, end, (selectedPos.z + 1) * spacing);
 			end += (1.0f / 3.0f) * size;
 			start += (1.0f / 3.0f) * size;
 		}
-		Immediate.end();
+		GlUtil.glEnd();
 		GlUtil.glMatrixMode(GL11.GL_PROJECTION);
 		GlUtil.glPopMatrix();
 		GlUtil.glMatrixMode(GL11.GL_MODELVIEW);
@@ -982,6 +987,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		camera = new TacticalMapCamera();
 		camera.reset();
 		camera.alwaysAllowWheelZoom = true;
+		shaderOverlay = new TacticalMapShaderOverlay();
+		shaderOverlay.onInit();
 		// create FBO now that we're initialising within a (likely) GL context
 		hud = GameClient.getClientState().getWorldDrawer().getGuiDrawer().getHud().getHelpManager();
 		initialized = true;
@@ -1013,6 +1020,9 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			}
 		}
 		selectedEntities.clear();
+		if(shaderOverlay != null) {
+			shaderOverlay.clearSelected();
+		}
 		clearSelectedTurrets(); // keep the turret highlight in lockstep with the order selection
 	}
 
@@ -1051,18 +1061,18 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			// Show the key the player actually has bound (respects remapping in the Controls settings) rather
 			// than a fixed config value, now that the binding is owned by StarMade's keybind system.
 			KeyboardMappings mapping = CombatTweaks.getInstance().tacticalMapKey;
-			int hintKey = mapping != null ? mapping.getMapping() : GLFW.GLFW_KEY_BACKSLASH;
+			int hintKey = mapping != null ? mapping.getMapping() : Keyboard.KEY_BACKSLASH;
 			hud.addHelper(InputType.KEYBOARD, hintKey, "Toggle Tactical Map", HudContextHelperContainer.Hos.RIGHT, ContextFilter.IMPORTANT);
 		}
 		if(toggleDraw) {
 			hud.addHelper(InputType.MOUSE, 0, "Drag: Select / Deselect | Double-click: Focus", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
 			hud.addHelper(InputType.MOUSE, 2, "Open Orders (Radial)", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
-			hud.addHelper(InputType.KEYBOARD, GLFW.GLFW_KEY_LEFT_SHIFT, "(Hold) Queue Order", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
+			hud.addHelper(InputType.KEYBOARD, Keyboard.KEY_LSHIFT, "(Hold) Queue Order", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
 			hud.addHelper(InputType.MOUSE, 1, "(Hold) Rotate Camera", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
-			hud.addHelper(InputType.KEYBOARD, GLFW.GLFW_KEY_S, "(Ctrl) Toggle Turret Mode", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
-			hud.addHelper(InputType.KEYBOARD, GLFW.GLFW_KEY_A, "(Ctrl) Select All", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
-			hud.addHelper(InputType.KEYBOARD, GLFW.GLFW_KEY_1, "Select Control Group (Ctrl: Set) 1-0", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
-			hud.addHelper(InputType.KEYBOARD, GLFW.GLFW_KEY_X, "Reset Camera", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
+			hud.addHelper(InputType.KEYBOARD, Keyboard.KEY_S, "(Ctrl) Toggle Turret Mode", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
+			hud.addHelper(InputType.KEYBOARD, Keyboard.KEY_A, "(Ctrl) Select All", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
+			hud.addHelper(InputType.KEYBOARD, Keyboard.KEY_1, "Select Control Group (Ctrl: Set) 1-0", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
+			hud.addHelper(InputType.KEYBOARD, Keyboard.KEY_X, "Reset Camera", HudContextHelperContainer.Hos.RIGHT, ContextFilter.NORMAL);
 		}
 	}
 
@@ -1354,8 +1364,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glPushMatrix();
 		GlUtil.glLoadIdentity();
 		pathCamPos.set(loadCameraRelativeModelview()); // capture camera pos for this batch; endpoints drawn relative to it
-		GlUtil.glLineWidth(2.0f); // Make paths more visible
-		Immediate.begin(GL11.GL_LINES);
+		GL11.glLineWidth(2.0f); // Make paths more visible
+		GlUtil.glBegin(GL11.GL_LINES);
 	}
 
 	/**
@@ -1392,8 +1402,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			b.set(dottedDirN);
 			b.scale(segEnd);
 			// Camera-relative: subtract the captured camera position so GPU coords stay small (precision).
-			Immediate.vertex(from.x - pathCamPos.x + a.x, from.y - pathCamPos.y + a.y, from.z - pathCamPos.z + a.z);
-			Immediate.vertex(from.x - pathCamPos.x + b.x, from.y - pathCamPos.y + b.y, from.z - pathCamPos.z + b.z);
+			GL11.glVertex3f(from.x - pathCamPos.x + a.x, from.y - pathCamPos.y + a.y, from.z - pathCamPos.z + a.z);
+			GL11.glVertex3f(from.x - pathCamPos.x + b.x, from.y - pathCamPos.y + b.y, from.z - pathCamPos.z + b.z);
 		}
 	}
 
@@ -1401,8 +1411,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	 * Restores GL state after drawing dotted lines.
 	 */
 	private void endDrawDottedLine() {
-		Immediate.end();
-		GlUtil.glLineWidth(1.0f); // Restore line width
+		GlUtil.glEnd();
+		GL11.glLineWidth(1.0f); // Restore line width
 		GlUtil.glPopMatrix();
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GlUtil.glMatrixMode(GL11.GL_PROJECTION);
@@ -1455,7 +1465,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			drawSectorGrid();
 			drawIncomingSignatureLines();
 			drawBoundingBoxWireframes();
-			drawAuras(camera, false);
+			drawAuraSpheres();
 			drawPaths();
 			drawPlacementPreview();
 			drawLabels();
@@ -1466,9 +1476,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			drawConfigPanel();
 			drawSectorReadout();
 			drawDragSelectRect();
-			GlUtil.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-		} else {
-			drawAuras(Controller.getCamera(), true);
+			GL11.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 		}
 		drawHudIndicators();
 	}
@@ -1479,7 +1487,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	 *
 	 * <p>The map projects entities to screen with the live {@code GL_VIEWPORT} but positions labels and
 	 * sizes its perspective from the cached viewport. The engine only refreshes that cache when it catches
-	 * a framebuffer-resize event — and a maximize/resize that lands during startup (before the GL
+	 * a {@code Display.wasResized()} event — and a maximize/resize that lands during startup (before the GL
 	 * context is tracking resizes) can be missed, leaving the cache stuck at the initial size for the rest
 	 * of the session. Everything the map draws then ends up offset/mis-scaled. We self-heal: if the real
 	 * window size differs from the cached viewport, set the GL viewport and refresh the cache so all the
@@ -1487,13 +1495,10 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	 */
 	private void syncViewport() {
 		try {
-			int[] fw = new int[1];
-			int[] fh = new int[1];
-			glfwGetFramebufferSize(GraphicsContext.getWindowId(), fw, fh);
-			int dw = fw[0];
-			int dh = fh[0];
+			int dw = Display.getWidth();
+			int dh = Display.getHeight();
 			if(dw > 0 && dh > 0 && (dw != GLFrame.getWidth() || dh != GLFrame.getHeight())) {
-				GlUtil.glViewport(0, 0, dw, dh);
+				GL11.glViewport(0, 0, dw, dh);
 				Controller.onViewportChange();
 			}
 		} catch(Exception ignored) {
@@ -1535,13 +1540,9 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GL_MODELVIEW.clear();
 		GL_PROJECTION.clear();
 		GL_VIEWPORT.clear();
-		// GlUtil's mirrors, not glGet: there is no GL state to query on the Vulkan backend.
-		// (GlUtil.storeMatrix knows the engine's mCR matrix layout; a hand-written column-major store transposes it.)
-		GlUtil.storeMatrix(Controller.modelviewMatrix, GL_MODELVIEW);
-		GlUtil.storeMatrix(Controller.projectionMatrix, GL_PROJECTION);
-		GL_MODELVIEW.rewind();
-		GL_PROJECTION.rewind();
-		GlUtil.getViewport(GL_VIEWPORT);
+		GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, GL_MODELVIEW);
+		GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, GL_PROJECTION);
+		GL11.glGetInteger(GL11.GL_VIEWPORT, GL_VIEWPORT);
 
 		GlUtil.glPopMatrix(); // modelview
 		GlUtil.glMatrixMode(GL11.GL_PROJECTION);
@@ -1554,7 +1555,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			// Project entity center for label placement (camera-relative: subtract camera position)
 			Vector3f pos = indicator.entityTransform.origin;
 			GL_WIN_COORDS.clear();
-			boolean ok = GlUtil.gluProject(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS) == 1;
+			boolean ok = Project.gluProject(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS);
 			float depth = GL_WIN_COORDS.get(2);
 			indicator.screenPosValid = ok && depth > 0.0f && depth < 1.0f;
 			if(!indicator.screenPosValid) continue;
@@ -1582,7 +1583,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 				t.transform(tmpBboxCorner);
 				tmpBboxCorner.sub(camPos); // camera-relative
 				GL_WIN_COORDS.clear();
-				boolean cornerOk = GlUtil.gluProject(tmpBboxCorner.x, tmpBboxCorner.y, tmpBboxCorner.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS) == 1;
+				boolean cornerOk = Project.gluProject(tmpBboxCorner.x, tmpBboxCorner.y, tmpBboxCorner.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS);
 				if(!cornerOk) continue;
 				float cx = GL_WIN_COORDS.get(0);
 				float cy = vpH - GL_WIN_COORDS.get(1);
@@ -1716,7 +1717,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glPushMatrix();
 		GlUtil.glLoadIdentity();
 		Vector3f camPos = loadCameraRelativeModelview();
-		GlUtil.glLineWidth(2.0f);
+		GL11.glLineWidth(2.0f);
 
 		// Pass 1: depth-tested — draw solid lines only where not occluded by geometry
 		GlUtil.glEnable(GL11.GL_DEPTH_TEST);
@@ -1778,7 +1779,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			}
 		}
 
-		GlUtil.glLineWidth(1.0f);
+		GL11.glLineWidth(1.0f);
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GlUtil.glEnable(GL11.GL_DEPTH_TEST);
 		GlUtil.glPopMatrix(); // modelview
@@ -1791,18 +1792,15 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	}
 
 	/**
-	 * Draws every synced aura. On the tactical map: a translucent sphere at the aura's edge plus a pulse shell. In
-	 * the world view: only the pulse shell (a full sphere would tint the screen whenever you sit inside one).
-	 *
-	 * <p>Driven straight from the synced aura set, not the map's entity indicators, so a sphere stays drawn when its
-	 * projector is off-screen, in a neighbouring sector, or filtered out (turret mode). Rendered camera-relative;
-	 * depth-tested but not depth-written so the shells never occlude ships or each other. Coloured by the
-	 * projector's relation to the viewer and dimmed as the aura's power is drained.</p>
+	 * Draws a bounding sphere around each in-sector ship that is projecting a combat aura, so players can see
+	 * who is auraing and target the projector. Rendered camera-relative like the bounding boxes (two passes:
+	 * solid where visible, faint where occluded), coloured by the projector's relation to the viewer and dimmed
+	 * as the aura's power is disrupted.
 	 */
-	private void drawAuras(Camera cam, boolean inWorld) {
+	private void drawAuraSpheres() {
 		ensureCfgInit();
 		java.util.Map<Integer, AuraState> auras = activeAuras;
-		if(auras.isEmpty() || cam == null || !(inWorld ? ConfigManager.getMainConfig().auraShowInWorld.getValue() : cfgAuras)) {
+		if(auras.isEmpty() || !cfgAuras) {
 			return;
 		}
 		GlUtil.glDisable(GL11.GL_LIGHTING);
@@ -1810,55 +1808,37 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glEnable(GL11.GL_COLOR_MATERIAL);
 		GlUtil.glEnable(GL11.GL_BLEND);
 		GlUtil.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-		// The map sets up its own projection; in the world pass the engine's scene projection is already loaded and
-		// matches the backend's clip/depth conventions (a GL-style perspective here fails the depth test on Vulkan).
 		GlUtil.glMatrixMode(GL11.GL_PROJECTION);
 		GlUtil.glPushMatrix();
-		if(!inWorld) {
-			float aspect = (float) GLFrame.getWidth() / GLFrame.getHeight();
-			GlUtil.gluPerspective(Controller.projectionMatrix, sceneFov(), aspect, SCENE_NEAR_PLANE, sceneFarPlane(), true);
-		}
+		float aspect = (float) GLFrame.getWidth() / GLFrame.getHeight();
+		GlUtil.gluPerspective(Controller.projectionMatrix, sceneFov(), aspect, SCENE_NEAR_PLANE, sceneFarPlane(), true);
 		GlUtil.glMatrixMode(GL11.GL_MODELVIEW);
 		GlUtil.glPushMatrix();
 		GlUtil.glLoadIdentity();
-		Vector3f camPos = loadCameraRelativeModelview(cam);
+		Vector3f camPos = loadCameraRelativeModelview();
 		int myFac = GameClient.getClientPlayerState().getFactionId();
-		SimpleTransformableSendableObject<?> viewer = GameClient.getCurrentControl() instanceof SimpleTransformableSendableObject<?> c ? c : null;
-		long now = System.currentTimeMillis();
 
-		// Both faces (we may be inside the sphere), no depth write (never occlude markers or z-fight the ship),
-		// depth TEST kept so nearer solids cut the shells.
+		// Translucent shell: render both faces (we may be inside the sphere) and don't write depth, so the
+		// fill never occludes markers or z-fights with the ship; keep depth TEST so nearer solids cut it.
 		GlUtil.glDisable(GL11.GL_CULL_FACE);
 		GlUtil.glEnable(GL11.GL_DEPTH_TEST);
-		GlUtil.glDepthMask(false);
-		AuraShellRenderer shells = AuraShellRenderer.get();
-		boolean shaderBound = shells.begin();
-		for(AuraState a : auras.values()) {
-			if(!shaderBound) break;
-			if(a.radius <= 0.0f) continue;
-			if(!(GameClient.getClientState().getLocalAndRemoteObjectContainer().getLocalObjects().get(a.entityId) instanceof SegmentController e)) continue;
-			if(e.isCloakedFor(viewer)) continue;
-			Transform t = e.getWorldTransformOnClient();
-			if(t == null) continue;
+		GL11.glDepthMask(false);
+		for(TacticalMapEntityIndicator indicator : drawMap.values()) {
+			if(!indicator.screenPosValid) continue;
+			SegmentController e = indicator.getEntity();
+			if(e == null) continue;
+			AuraState a = auras.get(e.getId());
+			if(a == null || a.radius <= 0.0f) continue;
 			Vector4f base = auraColor(e, a, myFac);
 			float power = Math.max(0.0f, Math.min(1.0f, a.powerFraction));
-			float dim = 0.5f + 0.5f * power;
-			if(!inWorld) {
-				drawShell(shells, t, camPos, a.radius, base, AURA_FILL_ALPHA * dim);
-			}
-			// Pulse: phase offset per projector so overlapping auras don't beat in lockstep. Radius eases out so the
-			// shell is quick near the ship and slows at the edge; alpha fades in briefly then out toward the edge.
-			float phase = (float) ((now + (long) a.entityId * 397L) % AURA_PULSE_PERIOD_MS) / AURA_PULSE_PERIOD_MS;
-			float eased = 1.0f - (1.0f - phase) * (1.0f - phase);
-			float fade = Math.min(1.0f, phase * 8.0f) * (1.0f - phase);
-			float peak = inWorld ? AURA_PULSE_ALPHA_WORLD : AURA_PULSE_ALPHA_MAP;
-			drawShell(shells, t, camPos, a.radius * (0.1f + 0.9f * eased), base, peak * fade * dim);
-		}
-		if(shaderBound) {
-			shells.end();
+			GlUtil.glPushMatrix();
+			multCameraRelative(indicator.entityTransform, camPos);
+			GlUtil.glColor4f(base.x, base.y, base.z, AURA_FILL_ALPHA * (0.5f + 0.5f * power));
+			drawSolidSphere(a.radius, 16, 24);
+			GlUtil.glPopMatrix();
 		}
 
-		GlUtil.glDepthMask(true);
+		GL11.glDepthMask(true);
 		GlUtil.glEnable(GL11.GL_CULL_FACE);
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GlUtil.glPopMatrix(); // modelview
@@ -1886,17 +1866,28 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	}
 
 	/**
-	 * One aura shell of the given radius around {@code projector}, camera-relative: the radius rides in the
-	 * transform's basis (a sphere doesn't care about rotation), so the unit mesh needs no per-shell geometry.
+	 * Emits three orthogonal great circles (the classic wireframe-sphere gizmo) of the given radius, centred at
+	 * the current modelview origin. Cheap and reads clearly as a sphere from any angle on the tactical map.
 	 */
-	private void drawShell(AuraShellRenderer shells, Transform projector, Vector3f camPos, float radius, Vector4f color, float alpha) {
-		shellTransform.setIdentity();
-		shellTransform.basis.mul(radius);
-		shellTransform.origin.sub(projector.origin, camPos);
-		GlUtil.glPushMatrix();
-		GlUtil.glMultMatrix(shellTransform);
-		shells.draw(color.x, color.y, color.z, alpha);
-		GlUtil.glPopMatrix();
+	/**
+	 * Emits a filled UV sphere of radius {@code r} as latitude/longitude quad strips, centred at the current
+	 * modelview origin. Meant to be drawn translucently (blend on, depth-write off, cull off).
+	 */
+	private static void drawSolidSphere(float r, int lat, int lon) {
+		for(int i = 0; i < lat; i++) {
+			double lat0 = Math.PI * (-0.5 + (double) i / lat);
+			double lat1 = Math.PI * (-0.5 + (double) (i + 1) / lat);
+			float y0 = (float) Math.sin(lat0), rad0 = (float) Math.cos(lat0);
+			float y1 = (float) Math.sin(lat1), rad1 = (float) Math.cos(lat1);
+			GL11.glBegin(GL11.GL_QUAD_STRIP);
+			for(int j = 0; j <= lon; j++) {
+				double lng = 2.0 * Math.PI * (double) j / lon;
+				float x = (float) Math.cos(lng), z = (float) Math.sin(lng);
+				GL11.glVertex3f(r * x * rad0, r * y0, r * z * rad0);
+				GL11.glVertex3f(r * x * rad1, r * y1, r * z * rad1);
+			}
+			GL11.glEnd();
+		}
 	}
 
 	/**
@@ -1936,7 +1927,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glLoadIdentity();
 		Vector3f camPos = loadCameraRelativeModelview();
 		GlUtil.glEnable(GL11.GL_DEPTH_TEST);
-		GlUtil.glLineWidth(1.0f);
+		GL11.glLineWidth(1.0f);
 
 		// Sector the camera currently sits in (centre-at-origin convention: index = round(coord / s)).
 		int csx = Math.round(camPos.x / s);
@@ -1954,7 +1945,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		}
 		float fadeDist = (range + 1.0f) * s; // vertices beyond this are fully transparent
 
-		Immediate.begin(GL11.GL_LINES);
+		GlUtil.glBegin(GL11.GL_LINES);
 		// Segments parallel to X, between adjacent x-faces, at every (y,z) boundary intersection.
 		for(int j = 0; j < faceCount; j++) {
 			for(int k = 0; k < faceCount; k++) {
@@ -1982,7 +1973,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 				}
 			}
 		}
-		Immediate.end();
+		GlUtil.glEnd();
 
 		// Dotted sub-grid dividing the sector the camera is over into subsectors (chessboard-style cells).
 		if(subsectorDivisions() >= 2) {
@@ -2030,8 +2021,9 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		}
 		float fadeDist = 1.25f * s; // sub-grid belongs to one sector; fade it out within ~a sector
 
-		Immediate.dashes(4, 0.5f); // fine dotted pattern (line stipple has no Vulkan equivalent)
-		Immediate.begin(GL11.GL_LINES);
+		GL11.glEnable(GL11.GL_LINE_STIPPLE);
+		GL11.glLineStipple(2, (short) 0xAAAA); // fine dotted pattern
+		GlUtil.glBegin(GL11.GL_LINES);
 		float xLo = gx[0], xHi = gx[n], yLo = gy[0], yHi = gy[n], zLo = gz[0], zHi = gz[n];
 		// Faces perpendicular to X (the two y/z faces): grid lines parallel to Y and to Z.
 		for(float xf : new float[]{xLo, xHi}) {
@@ -2048,7 +2040,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			for(int j = 0; j <= n; j++) subGridLine(xLo, gy[j], zf, xHi, gy[j], zf, n, camPos, fadeDist);
 			for(int i = 0; i <= n; i++) subGridLine(gx[i], yLo, zf, gx[i], yHi, zf, n, camPos, fadeDist);
 		}
-		Immediate.end();
+		GlUtil.glEnd();
+		GL11.glDisable(GL11.GL_LINE_STIPPLE);
 	}
 
 	/**
@@ -2080,7 +2073,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		float dist = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
 		float t = fadeDist > 0 ? Math.max(0.0f, 1.0f - dist / fadeDist) : 1.0f;
 		GlUtil.glColor4fForced(col.x, col.y, col.z, col.w * t);
-		Immediate.vertex(rx, ry, rz);
+		GL11.glVertex3f(rx, ry, rz);
 	}
 
 	/**
@@ -2185,7 +2178,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	 */
 	private void drawWorldLabel(float wx, float wy, float wz, String text) {
 		GL_WIN_COORDS.clear();
-		boolean ok = GlUtil.gluProject(wx - lastCamPos.x, wy - lastCamPos.y, wz - lastCamPos.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS) == 1;
+		boolean ok = Project.gluProject(wx - lastCamPos.x, wy - lastCamPos.y, wz - lastCamPos.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS);
 		if(!ok) {
 			return;
 		}
@@ -2265,11 +2258,12 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glLoadIdentity();
 		Vector3f camPos = loadCameraRelativeModelview();
 		GlUtil.glEnable(GL11.GL_DEPTH_TEST);
-		GlUtil.glLineWidth(2.0f);
-		Immediate.dashes(12, 0.75f); // 3-on/1-off streak pattern (line stipple has no Vulkan equivalent)
+		GL11.glLineWidth(2.0f);
+		GL11.glEnable(GL11.GL_LINE_STIPPLE);
+		GL11.glLineStipple(3, (short) 0x7777);
 
 		long now = System.currentTimeMillis();
-		Immediate.begin(GL11.GL_LINES);
+		GlUtil.glBegin(GL11.GL_LINES);
 		for(IncomingSignature sig : sigs) {
 			if(drawMap.containsKey(sig.id)) {
 				continue;
@@ -2290,9 +2284,9 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 				float ux = sig.vel.x / speed, uy = sig.vel.y / speed, uz = sig.vel.z / speed;
 				float streak = Math.max(s * 0.2f, Math.min(s * 1.2f, speed * 6.0f));
 				GlUtil.glColor4fForced(col.x, col.y, col.z, a * 0.06f); // faint tail toward origin
-				Immediate.vertex(cx - ux * streak, cy - uy * streak, cz - uz * streak);
+				GL11.glVertex3f(cx - ux * streak, cy - uy * streak, cz - uz * streak);
 				GlUtil.glColor4fForced(col.x, col.y, col.z, a); // bright head at current position
-				Immediate.vertex(cx, cy, cz);
+				GL11.glVertex3f(cx, cy, cz);
 			} else {
 				// Stationary contact (e.g. freshly jumped in): a faint bearing line toward your sector centre.
 				float len = sig.relPos.length();
@@ -2302,13 +2296,14 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 				float ux = sig.relPos.x / len, uy = sig.relPos.y / len, uz = sig.relPos.z / len;
 				float seg = Math.min(len, s * 0.4f);
 				GlUtil.glColor4fForced(col.x, col.y, col.z, a);
-				Immediate.vertex(cx, cy, cz);
+				GL11.glVertex3f(cx, cy, cz);
 				GlUtil.glColor4fForced(col.x, col.y, col.z, a * 0.06f);
-				Immediate.vertex(cx - ux * seg, cy - uy * seg, cz - uz * seg);
+				GL11.glVertex3f(cx - ux * seg, cy - uy * seg, cz - uz * seg);
 			}
 		}
-		Immediate.end();
-		GlUtil.glLineWidth(1.0f);
+		GlUtil.glEnd();
+		GL11.glDisable(GL11.GL_LINE_STIPPLE);
+		GL11.glLineWidth(1.0f);
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GlUtil.glPopMatrix(); // modelview
 		GlUtil.glMatrixMode(GL11.GL_PROJECTION);
@@ -2385,7 +2380,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	/** Projects {@code relPos} and draws the label for a contact group (single contact or merged cluster). */
 	private void drawSignatureGroupLabel(java.util.List<IncomingSignature> group, Vector3f relPos) {
 		GL_WIN_COORDS.clear();
-		boolean ok = GlUtil.gluProject(relPos.x - lastCamPos.x, relPos.y - lastCamPos.y, relPos.z - lastCamPos.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS) == 1;
+		boolean ok = Project.gluProject(relPos.x - lastCamPos.x, relPos.y - lastCamPos.y, relPos.z - lastCamPos.z, GL_MODELVIEW, GL_PROJECTION, GL_VIEWPORT, GL_WIN_COORDS);
 		if(!ok) {
 			return;
 		}
@@ -2483,6 +2478,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	}
 
 	private final HpStats tmpHp = new HpStats();
+	/** Per-entity throttle (ms) for on-demand armor-sync requests, so we ask the server at most occasionally. */
+	private final Map<Integer, Long> lastArmorRequest = new ConcurrentHashMap<>();
 
 	// ---- In-map display settings (toggled via the config panel, top-left) ------------------------------
 	private boolean cfgInit;
@@ -2590,21 +2587,33 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		}
 		try {
 			if(entity instanceof ManagedSegmentController) {
-				for(ElementCollectionManager<?, ?, ?> c : SegmentControllerUtils.getCollectionManagers((ManagedSegmentController<?>) entity, ArmorHPCollection.class)) {
-					if(c instanceof ArmorHPCollection a) {
-						out.armorCur += a.getCurrentHP();
-						out.armorMax += a.getMaxHP();
-					}
+				ArmorHPCollection armor = ArmorHPCollection.getCollection(entity);
+				if(armor != null) {
+					out.armorCur = armor.getCurrentHP();
+					out.armorMax = armor.getMaxHP();
 				}
 			}
 		} catch(Exception ignored) {
+		}
+		// Armor is synced on a slow heartbeat, so a just-shown entity may not have it yet — pull it on demand
+		// (throttled) so the armor ring/bar fills promptly instead of waiting up to a heartbeat interval.
+		if(out.armorMax <= 0) {
+			long now = System.currentTimeMillis();
+			Long last = lastArmorRequest.get(entity.getId());
+			if(last == null || now - last > 1500) {
+				lastArmorRequest.put(entity.getId(), now);
+				try {
+					PacketUtil.sendPacketToServer(new RequestArmorSyncPacket(entity.getId()));
+				} catch(Exception ignored) {
+				}
+			}
 		}
 		return true;
 	}
 
 	private static float safeRecon(SegmentController sc) {
 		try {
-			return sc == null ? 0 : sc.getReconStrengthRaw();
+			return sc == null ? 0 : sc.getReconStrength();
 		} catch(Exception e) {
 			return 0;
 		}
@@ -2622,20 +2631,20 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	private void drawHpBar(float x, float y, float w, float h, double frac, Vector4f col) {
 		float f = (float) Math.clamp(frac, 0.0, 1.0);
 		GlUtil.glColor4fForced(0.18f, 0.2f, 0.24f, 0.85f);
-		Immediate.begin(GL11.GL_QUADS);
-		Immediate.vertex(x, y);
-		Immediate.vertex(x + w, y);
-		Immediate.vertex(x + w, y + h);
-		Immediate.vertex(x, y + h);
-		Immediate.end();
+		GL11.glBegin(GL11.GL_QUADS);
+		GL11.glVertex2f(x, y);
+		GL11.glVertex2f(x + w, y);
+		GL11.glVertex2f(x + w, y + h);
+		GL11.glVertex2f(x, y + h);
+		GL11.glEnd();
 		if(f > 0.0f) {
 			GlUtil.glColor4fForced(col.x, col.y, col.z, col.w);
-			Immediate.begin(GL11.GL_QUADS);
-			Immediate.vertex(x, y);
-			Immediate.vertex(x + w * f, y);
-			Immediate.vertex(x + w * f, y + h);
-			Immediate.vertex(x, y + h);
-			Immediate.end();
+			GL11.glBegin(GL11.GL_QUADS);
+			GL11.glVertex2f(x, y);
+			GL11.glVertex2f(x + w * f, y);
+			GL11.glVertex2f(x + w * f, y + h);
+			GL11.glVertex2f(x, y + h);
+			GL11.glEnd();
 		}
 	}
 
@@ -2979,8 +2988,8 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		if(!collapsed) {
 			// Clip the scrolling rows to the area below the header so they don't spill past it.
 			if(scrollable) {
-				GlUtil.glEnable(GL11.GL_SCISSOR_TEST);
-				GlUtil.glScissor((int) panelLeft, (int) (GLFrame.getHeight() - (panelTop + panelH)), (int) panelW, (int) (visibleH + pad));
+				GL11.glEnable(GL11.GL_SCISSOR_TEST);
+				GL11.glScissor((int) panelLeft, (int) (GLFrame.getHeight() - (panelTop + panelH)), (int) panelW, (int) (visibleH + pad));
 			}
 			float startY = rowsTop - st.scroll;
 
@@ -3040,7 +3049,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			}
 
 			if(scrollable) {
-				GlUtil.glDisable(GL11.GL_SCISSOR_TEST);
+				GL11.glDisable(GL11.GL_SCISSOR_TEST);
 				// Scrollbar track + thumb on the right edge (geometry stored so the thumb can be dragged).
 				float sbX = panelLeft + panelW - pad - scrollbarW;
 				float trackTop = rowsTop;
@@ -3227,22 +3236,22 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	private void drawRoundedRect(float x, float y, float w, float h, float r, Vector4f col) {
 		r = Math.min(r, Math.min(w, h) * 0.5f);
 		GlUtil.glColor4fForced(col.x, col.y, col.z, col.w);
-		Immediate.begin(GL11.GL_TRIANGLE_FAN);
-		Immediate.vertex(x + w * 0.5f, y + h * 0.5f); // centre
+		GL11.glBegin(GL11.GL_TRIANGLE_FAN);
+		GL11.glVertex2f(x + w * 0.5f, y + h * 0.5f); // centre
 		final int cseg = 5;
 		// Trace the perimeter clockwise (screen y is down): TL, TR, BR, BL corner arcs.
 		roundedCorner(x + r, y + r, r, (float) Math.PI, (float) (1.5 * Math.PI), cseg);       // top-left
 		roundedCorner(x + w - r, y + r, r, (float) (1.5 * Math.PI), (float) (2.0 * Math.PI), cseg); // top-right
 		roundedCorner(x + w - r, y + h - r, r, 0.0f, (float) (0.5 * Math.PI), cseg);            // bottom-right
 		roundedCorner(x + r, y + h - r, r, (float) (0.5 * Math.PI), (float) Math.PI, cseg);     // bottom-left
-		Immediate.vertex(x, y + r); // close back to the top-left arc start
-		Immediate.end();
+		GL11.glVertex2f(x, y + r); // close back to the top-left arc start
+		GL11.glEnd();
 	}
 
 	private void roundedCorner(float cx, float cy, float r, float a0, float a1, int seg) {
 		for(int i = 0; i <= seg; i++) {
 			float a = a0 + (a1 - a0) * i / seg;
-			Immediate.vertex(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r);
+			GL11.glVertex2f(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r);
 		}
 	}
 
@@ -3250,15 +3259,15 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 	private void strokeRoundedRect(float x, float y, float w, float h, float r, Vector4f col) {
 		r = Math.min(r, Math.min(w, h) * 0.5f);
 		GlUtil.glColor4fForced(col.x, col.y, col.z, col.w);
-		GlUtil.glLineWidth(1.5f);
-		Immediate.begin(GL11.GL_LINE_LOOP);
+		GL11.glLineWidth(1.5f);
+		GL11.glBegin(GL11.GL_LINE_LOOP);
 		final int cseg = 5;
 		roundedCorner(x + r, y + r, r, (float) Math.PI, (float) (1.5 * Math.PI), cseg);
 		roundedCorner(x + w - r, y + r, r, (float) (1.5 * Math.PI), (float) (2.0 * Math.PI), cseg);
 		roundedCorner(x + w - r, y + h - r, r, 0.0f, (float) (0.5 * Math.PI), cseg);
 		roundedCorner(x + r, y + h - r, r, (float) (0.5 * Math.PI), (float) Math.PI, cseg);
-		Immediate.end();
-		GlUtil.glLineWidth(1.0f);
+		GL11.glEnd();
+		GL11.glLineWidth(1.0f);
 	}
 
 	/** Label for a config row, including its current value. */
@@ -3377,7 +3386,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		GlUtil.glDisable(GL11.GL_DEPTH_TEST);
 		GlUtil.glEnable(GL11.GL_BLEND);
 		GlUtil.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-		GlUtil.glLineWidth(3.0f);
+		GL11.glLineWidth(3.0f);
 		for(TacticalMapEntityIndicator indicator : drawMap.values()) {
 			if(!indicator.screenPosValid || indicator.getEntity() == null) {
 				continue;
@@ -3398,7 +3407,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 			drawHpRing(cx, cy, HP_RING_ARMOR_R, tmpHp.armorMax > 0 ? tmpHp.armorCur / tmpHp.armorMax : 0, HP_ARMOR);
 			drawHpRing(cx, cy, HP_RING_SHIELD_R, tmpHp.shieldMax > 0 ? tmpHp.shieldCur / tmpHp.shieldMax : 0, HP_SHIELD);
 		}
-		GlUtil.glLineWidth(1.0f);
+		GL11.glLineWidth(1.0f);
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GUIElement.disableOrthogonal();
 	}
@@ -3413,12 +3422,12 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		final float start = (float) (-Math.PI / 2.0); // 12 o'clock
 		// Background ring.
 		GlUtil.glColor4f(0.08f, 0.09f, 0.11f, 0.5f);
-		Immediate.begin(GL11.GL_LINE_LOOP);
+		GL11.glBegin(GL11.GL_LINE_LOOP);
 		for(int i = 0; i < seg; i++) {
 			float a = start + tau * i / seg;
-			Immediate.vertex(cx + (float) Math.cos(a) * radius, cy + (float) Math.sin(a) * radius);
+			GL11.glVertex2f(cx + (float) Math.cos(a) * radius, cy + (float) Math.sin(a) * radius);
 		}
-		Immediate.end();
+		GL11.glEnd();
 		// Filled arc.
 		float f = (float) Math.max(0.0, Math.min(1.0, frac));
 		if(f <= 0.0f) {
@@ -3426,12 +3435,12 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		}
 		int fillSeg = Math.max(1, Math.round(seg * f));
 		GlUtil.glColor4f(col.x, col.y, col.z, col.w);
-		Immediate.begin(GL11.GL_LINE_STRIP);
+		GL11.glBegin(GL11.GL_LINE_STRIP);
 		for(int i = 0; i <= fillSeg; i++) {
 			float a = start + tau * i / seg;
-			Immediate.vertex(cx + (float) Math.cos(a) * radius, cy + (float) Math.sin(a) * radius);
+			GL11.glVertex2f(cx + (float) Math.cos(a) * radius, cy + (float) Math.sin(a) * radius);
 		}
-		Immediate.end();
+		GL11.glEnd();
 	}
 
 	/**
@@ -3448,23 +3457,23 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 
 		// Semi-transparent fill
 		GlUtil.glColor4f(DRAG_FILL.x, DRAG_FILL.y, DRAG_FILL.z, DRAG_FILL.w);
-		Immediate.begin(GL11.GL_QUADS);
-		Immediate.vertex(dragMinX, dragMinY);
-		Immediate.vertex(dragMaxX, dragMinY);
-		Immediate.vertex(dragMaxX, dragMaxY);
-		Immediate.vertex(dragMinX, dragMaxY);
-		Immediate.end();
+		GL11.glBegin(GL11.GL_QUADS);
+		GL11.glVertex2f(dragMinX, dragMinY);
+		GL11.glVertex2f(dragMaxX, dragMinY);
+		GL11.glVertex2f(dragMaxX, dragMaxY);
+		GL11.glVertex2f(dragMinX, dragMaxY);
+		GL11.glEnd();
 
 		// Border
-		GlUtil.glLineWidth(1.5f);
+		GL11.glLineWidth(1.5f);
 		GlUtil.glColor4f(DRAG_BORDER.x, DRAG_BORDER.y, DRAG_BORDER.z, DRAG_BORDER.w);
-		Immediate.begin(GL11.GL_LINE_LOOP);
-		Immediate.vertex(dragMinX, dragMinY);
-		Immediate.vertex(dragMaxX, dragMinY);
-		Immediate.vertex(dragMaxX, dragMaxY);
-		Immediate.vertex(dragMinX, dragMaxY);
-		Immediate.end();
-		GlUtil.glLineWidth(1.0f);
+		GL11.glBegin(GL11.GL_LINE_LOOP);
+		GL11.glVertex2f(dragMinX, dragMinY);
+		GL11.glVertex2f(dragMaxX, dragMinY);
+		GL11.glVertex2f(dragMaxX, dragMaxY);
+		GL11.glVertex2f(dragMinX, dragMaxY);
+		GL11.glEnd();
+		GL11.glLineWidth(1.0f);
 
 		GlUtil.glColor4f(1, 1, 1, 1);
 		GlUtil.glDisable(GL11.GL_BLEND);
@@ -3506,9 +3515,7 @@ public class TacticalMapGUIDrawer extends ModWorldDrawer {
 		}
 	}
 
-	boolean canSelect(SegmentController entity) {
-		// Own faction only: allies' ships aren't ours to command (the server rejects those orders anyway).
-		int myFac = GameClient.getClientState().getPlayer().getFactionId();
-		return myFac != 0 && entity.getFactionId() == myFac;
+	private boolean canSelect(SegmentController entity) {
+		return GameCommon.getGameState().getFactionManager().isFriend(entity.getFactionId(), GameClient.getClientState().getPlayer().getFactionId()) && entity.getFactionId() != 0;
 	}
 }

@@ -5,7 +5,7 @@ import com.bulletphysics.linearmath.Transform;
 import org.schema.game.common.controller.FloatingRock;
 import org.schema.game.common.controller.ManagedUsableSegmentController;
 import org.schema.game.common.controller.SegmentController;
-import api.entity.SegmentControllerUtils;
+import api.utils.game.SegmentControllerUtils;
 import org.schema.game.common.controller.Ship;
 import org.schema.game.common.controller.elements.WeaponElementManagerInterface;
 import org.schema.game.common.controller.elements.beam.repair.RepairElementManager;
@@ -27,14 +27,12 @@ import org.schema.game.common.data.player.PlayerState;
 import org.schema.schine.ai.stateMachines.FSMException;
 import org.schema.schine.ai.stateMachines.State;
 import org.schema.schine.ai.stateMachines.Transition;
-import api.player.PlayerUtils;
-import api.common.GameCommon;
-import org.schema.game.common.data.fleet.Fleet;
+import api.utils.game.PlayerUtils;
 import videogoose.combattweaks.manager.DefenseManager;
 import videogoose.combattweaks.manager.MineManager;
 import videogoose.combattweaks.manager.MoveManager;
 import videogoose.combattweaks.manager.RepairManager;
-import org.schema.game.common.controller.elements.armorhp.ArmorHPCollection;
+import videogoose.combattweaks.system.armor.ArmorHPCollection;
 import org.schema.common.util.linAlg.Vector3b;
 import org.schema.game.common.controller.SegmentBufferIteratorInterface;
 import org.schema.game.common.data.SegmentPiece;
@@ -288,13 +286,13 @@ public class AIUtils {
 
 	/**
 	 * Whether a repair target still has anything a repair ship can mend: reduced reactor HP, recorded
-	 * destroyed/damaged blocks, OR depleted Armor HP. Returns false for a destroyed/overheating
+	 * destroyed/damaged blocks, OR depleted CombatTweaks Armor HP. Returns false for a destroyed/overheating
 	 * target (reactor &le; 0 — nothing to save) and for a fully-intact one.
 	 *
 	 * <p>Armor HP is included deliberately: combat damage is mostly absorbed by the Armor HP pool (blocks stay
 	 * intact, reactor full), and the engine's block-damage recorders don't survive a server restart — so a
 	 * genuinely-damaged ally would otherwise report "nothing to repair" and the order would cancel immediately.
-	 * Armor HP is synced/persisted, making it the reliable damage signal here.</p>
+	 * Armor HP is the reliable damage signal here.</p>
 	 */
 	public static boolean needsRepair(SegmentController target) {
 		if(!(target instanceof Ship t)) {
@@ -426,45 +424,14 @@ public class AIUtils {
 	 */
 	public static boolean canReceiveOrders(int entityId, PlayerState issuer) {
 		SegmentController entity = EntityUtils.getEntityById(entityId);
-		if(entity == null || issuer == null || !isCommandableBy(entity, issuer)) {
-			return false; // not yours (or gone) — a client can't command another player's/faction's ships
-		}
 		if(canReceiveOrders(entity)) {
 			return true;
 		}
-		PlayerUtils.sendMessage(issuer, entity.getName() + " must be in a fleet to receive orders.");
+		if(issuer != null) {
+			String name = entity != null ? entity.getName() : "Ship";
+			PlayerUtils.sendMessage(issuer, name + " must be in a fleet to receive orders.");
+		}
 		return false;
-	}
-
-	/**
-	 * Whether {@code issuer} may command {@code entity}: they own its fleet, or it belongs to their (non-zero)
-	 * faction. Turrets resolve to the ship they're docked on. Allies' ships are deliberately excluded.
-	 */
-	public static boolean isCommandableBy(SegmentController entity, PlayerState issuer) {
-		SegmentController root = entity.railController != null && entity.railController.getRoot() != null ? entity.railController.getRoot() : entity;
-		Fleet fleet = root.getFleet();
-		if(fleet != null && issuer.getName().equalsIgnoreCase(fleet.getOwner())) {
-			return true;
-		}
-		return issuer.getFactionId() != 0 && root.getFactionId() == issuer.getFactionId();
-	}
-
-	/**
-	 * Guard for attack-type orders: the target must exist and must not be the issuer's own or a faction-friend
-	 * of the attacking ship. The engine's specific-target acquisition has no relation check, so without this an
-	 * attack order sends ships (and their turrets) after friendlies.
-	 */
-	public static boolean canAttack(int shipId, int targetId, PlayerState issuer) {
-		SegmentController ship = EntityUtils.getEntityById(shipId);
-		SegmentController target = EntityUtils.getEntityById(targetId);
-		if(ship == null || target == null) {
-			return false;
-		}
-		if(isCommandableBy(target, issuer) || GameCommon.getGameState().getFactionManager().isFriend(ship.getFactionId(), target.getFactionId())) {
-			PlayerUtils.sendMessage(issuer, "Can't order an attack on a friendly ship.");
-			return false;
-		}
-		return true;
 	}
 
 	/**
@@ -732,30 +699,6 @@ public class AIUtils {
 		RepairManager.getInstance().removeRepair(shipId);
 		MoveManager.getInstance().removeMove(shipId);
 		clearTarget(shipId);
-		clearDockedTargets(EntityUtils.getEntityById(shipId));
-	}
-
-	/**
-	 * Undo {@link #setAttackTarget}'s cascade: drop the specific target it pushed onto every docked ship
-	 * (turrets). Without this, turrets kept engaging the old attack target after Idle or a new order.
-	 */
-	private static void clearDockedTargets(SegmentController parent) {
-		if(parent == null || parent.railController == null || parent.railController.next == null) {
-			return;
-		}
-		for(RailRelation child : parent.railController.next) {
-			if(child.docked == null || !(child.docked.getSegmentController() instanceof Ship docked) || docked.equals(parent)) {
-				continue;
-			}
-			try {
-				if(docked.getAiConfiguration().getAiEntityState().getCurrentProgram() instanceof TargetProgram<?> tp) {
-					tp.setTarget(null);
-					tp.setSpecificTargetId(-1);
-				}
-			} catch(Exception ignored) {
-			}
-			clearDockedTargets(docked);
-		}
 	}
 
 	public static void setAttackTarget(SegmentController from, SegmentController to) {
