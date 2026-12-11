@@ -25,6 +25,8 @@ dependencies {
 }
 
 compileJava.options.encoding = 'UTF-8'
+// StarMade runs on Java 21; without this the jar targets whatever JDK runs Gradle.
+compileJava.options.release = 21
 
 tasks.register("updateVersion") {
     doLast {
